@@ -157,4 +157,25 @@ export class LikesService {
 
         return counts;
     }
+
+    /**
+     * Get user like status for multiple blogs (batch)
+     */
+    async getBatchUserLiked(userId: string, blogIds: string[]): Promise<Record<string, boolean>> {
+        if (!userId || !blogIds.length) return {};
+
+        const results = await this.knex('likes')
+            .select('blog_id')
+            .where('user_id', userId)
+            .whereIn('blog_id', blogIds);
+
+        const likedMap: Record<string, boolean> = {};
+        const likedIds = new Set(results.map(row => row.blog_id));
+
+        for (const id of blogIds) {
+            likedMap[id] = likedIds.has(id);
+        }
+
+        return likedMap;
+    }
 }

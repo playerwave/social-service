@@ -144,4 +144,21 @@ export class LikesController {
         const counts = await this.likesService.getBatchLikeCounts(blogIds);
         return { success: true, data: counts };
     }
+
+    /**
+     * Check like status for multiple blogs (batch)
+     * GET /likes/batch/check?blogIds=id1,id2,id3
+     */
+    @Get('batch/check')
+    async getBatchUserLiked(
+        @Query('blogIds') blogIdsStr: string,
+        @Headers('x-user-id') userId: string,
+    ) {
+        if (!userId || !blogIdsStr) {
+            return { success: true, data: {} };
+        }
+        const blogIds = blogIdsStr.split(',').filter(Boolean);
+        const result = await this.likesService.getBatchUserLiked(userId, blogIds);
+        return { success: true, data: result };
+    }
 }
