@@ -52,6 +52,20 @@ export class CommentsController {
     }
 
     /**
+     * Get comment counts for multiple blogs (batch)
+     * GET /comments/batch?blogIds=id1,id2,id3
+     */
+    @Get('batch')
+    async getBatchCommentCounts(@Query('blogIds') blogIdsStr: string) {
+        if (!blogIdsStr) {
+            return { success: true, data: {} };
+        }
+        const blogIds = blogIdsStr.split(',').filter(Boolean);
+        const counts = await this.commentsService.getBatchCommentCounts(blogIds);
+        return { success: true, data: counts };
+    }
+
+    /**
      * Get a single comment
      * GET /comments/:id
      */
@@ -103,20 +117,6 @@ export class CommentsController {
     async getCommentCount(@Param('blogId') blogId: string) {
         const count = await this.commentsService.getCommentCount(blogId);
         return { success: true, data: { count } };
-    }
-
-    /**
-     * Get comment counts for multiple blogs (batch)
-     * GET /comments/batch?blogIds=id1,id2,id3
-     */
-    @Get('batch')
-    async getBatchCommentCounts(@Query('blogIds') blogIdsStr: string) {
-        if (!blogIdsStr) {
-            return { success: true, data: {} };
-        }
-        const blogIds = blogIdsStr.split(',').filter(Boolean);
-        const counts = await this.commentsService.getBatchCommentCounts(blogIds);
-        return { success: true, data: counts };
     }
 
     /**

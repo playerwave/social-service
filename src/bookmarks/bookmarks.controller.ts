@@ -143,10 +143,6 @@ export class BookmarksController {
         return { success: true, data: { count } };
     }
 
-    /**
-     * Get batch bookmark counts
-     * GET /bookmarks/batch?blogIds=id1,id2,id3
-     */
     @Get('batch')
     async getBatchCounts(@Query('blogIds') blogIdsStr: string) {
         if (!blogIdsStr) {
@@ -155,5 +151,22 @@ export class BookmarksController {
         const blogIds = blogIdsStr.split(',').filter(Boolean);
         const counts = await this.bookmarksService.getBatchBookmarkCounts(blogIds);
         return { success: true, data: counts };
+    }
+
+    /**
+     * Check bookmark status for multiple blogs (batch)
+     * GET /bookmarks/batch/check?blogIds=id1,id2,id3
+     */
+    @Get('batch/check')
+    async getBatchUserBookmarked(
+        @Query('blogIds') blogIdsStr: string,
+        @Headers('x-user-id') userId: string,
+    ) {
+        if (!userId || !blogIdsStr) {
+            return { success: true, data: {} };
+        }
+        const blogIds = blogIdsStr.split(',').filter(Boolean);
+        const result = await this.bookmarksService.getBatchUserBookmarked(userId, blogIds);
+        return { success: true, data: result };
     }
 }

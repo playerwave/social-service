@@ -174,4 +174,25 @@ export class BookmarksService {
 
         return counts;
     }
+
+    /**
+     * Check bookmark status for multiple blogs (batch)
+     */
+    async getBatchUserBookmarked(userId: string, blogIds: string[]): Promise<Record<string, boolean>> {
+        if (!userId || !blogIds.length) return {};
+
+        const results = await this.knex('bookmarks')
+            .select('blog_id')
+            .where('user_id', userId)
+            .whereIn('blog_id', blogIds);
+
+        const bookmarkedMap: Record<string, boolean> = {};
+        const bookmarkedIds = new Set(results.map(row => row.blog_id));
+
+        for (const id of blogIds) {
+            bookmarkedMap[id] = bookmarkedIds.has(id);
+        }
+
+        return bookmarkedMap;
+    }
 }
