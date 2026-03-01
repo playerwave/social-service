@@ -24,6 +24,9 @@ async function bootstrap() {
     }),
   );
 
+  // Enable shutdown hooks for DiscoveryService
+  app.enableShutdownHooks();
+
   const port = process.env.PORT ?? 3003;
   await app.listen(port);
 }

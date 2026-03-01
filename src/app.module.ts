@@ -10,6 +10,8 @@ import { BookmarksModule } from './bookmarks/bookmarks.module';
 import { FollowsModule } from './follows/follows.module';
 import { AggregationModule } from './aggregation/aggregation.module';
 import { RecommendationModule } from './recommendation/recommendation.module';
+import { HealthModule } from './health/health.module';
+import { DiscoveryModule } from './discovery/discovery.module';
 import { LoggerModule } from 'nestjs-pino';
 
 @Module({
@@ -47,6 +49,10 @@ import { LoggerModule } from 'nestjs-pino';
     // Phase 3: Aggregation & Recommendations
     AggregationModule,
     RecommendationModule,
+
+    // Health & Service Discovery
+    HealthModule,
+    DiscoveryModule,
   ],
   controllers: [AppController],
   providers: [AppService],
