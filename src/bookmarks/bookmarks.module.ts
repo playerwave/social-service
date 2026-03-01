@@ -1,10 +1,13 @@
 import { Module } from '@nestjs/common';
 import { BookmarksService } from './bookmarks.service';
+import { BookmarksRepository } from './bookmarks.repository';
+import { PrismaModule } from '../database/prisma.module';
 import { BookmarksController } from './bookmarks.controller';
 
 @Module({
-    controllers: [BookmarksController],
-    providers: [BookmarksService],
-    exports: [BookmarksService],
+  imports: [PrismaModule],
+  controllers: [BookmarksController],
+  providers: [BookmarksService, BookmarksRepository],
+  exports: [BookmarksService, BookmarksRepository],
 })
-export class BookmarksModule { }
+export class BookmarksModule {}

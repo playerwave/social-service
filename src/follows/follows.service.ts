@@ -1,196 +1,172 @@
-import { Injectable, Inject, Logger, ConflictException, BadRequestException } from '@nestjs/common';
-import { Knex } from 'knex';
+import {
+  Injectable,
+  Logger,
+  ConflictException,
+  BadRequestException,
+} from '@nestjs/common';
 import { Follow, FollowStats } from './entities/follow.entity';
+import { FollowsRepository } from './follows.repository';
+import { Follow as PrismaFollow } from '@prisma/client';
 
 @Injectable()
 export class FollowsService {
-    private readonly logger = new Logger(FollowsService.name);
+  private readonly logger = new Logger(FollowsService.name);
 
-    constructor(
-        @Inject('KNEX_CONNECTION') private readonly knex: Knex,
-    ) { }
+  constructor(private readonly followsRepository: FollowsRepository) {}
 
-    /**
-     * Follow a user
-     */
-    async followUser(followerId: string, followingId: string): Promise<Follow> {
-        if (followerId === followingId) {
-            throw new BadRequestException('Cannot follow yourself');
-        }
-
-        try {
-            const [follow] = await this.knex('follows')
-                .insert({
-                    follower_id: followerId,
-                    following_id: followingId,
-                })
-                .returning('*');
-
-            this.logger.log(`User ${followerId} followed ${followingId}`);
-            return follow;
-        } catch (error: any) {
-            if (error.code === '23505') {
-                throw new ConflictException('Already following this user');
-            }
-            throw error;
-        }
+  /**
+   * Follow a user
+   */
+  async followUser(followerId: string, followingId: string): Promise<Follow> {
+    if (followerId === followingId) {
+      throw new BadRequestException('Cannot follow yourself');
     }
 
-    /**
-     * Unfollow a user
-     */
-    async unfollowUser(followerId: string, followingId: string): Promise<{ unfollowed: boolean }> {
-        const deletedCount = await this.knex('follows')
-            .where({ follower_id: followerId, following_id: followingId })
-            .del();
+    try {
+      const follow = await this.followsRepository.create({
+        follower_id: followerId,
+        following_id: followingId,
+      });
 
-        this.logger.log(`User ${followerId} unfollowed ${followingId}`);
-        return { unfollowed: deletedCount > 0 };
+      this.logger.log(`User ${followerId} followed ${followingId}`);
+      return this.mapToEntity(follow);
+    } catch (error: unknown) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Already following this user');
+      }
+      throw error;
     }
+  }
 
-    /**
-     * Toggle follow
-     */
-    async toggleFollow(followerId: string, followingId: string): Promise<{ following: boolean }> {
-        const existing = await this.knex('follows')
-            .where({ follower_id: followerId, following_id: followingId })
-            .first();
-
-        if (existing) {
-            await this.unfollowUser(followerId, followingId);
-            return { following: false };
-        } else {
-            await this.followUser(followerId, followingId);
-            return { following: true };
-        }
+  /**
+   * Unfollow a user
+   */
+  async unfollowUser(
+    followerId: string,
+    followingId: string,
+  ): Promise<{ unfollowed: boolean }> {
+    try {
+      await this.followsRepository.delete(followerId, followingId);
+      this.logger.log(`User ${followerId} unfollowed ${followingId}`);
+      return { unfollowed: true };
+    } catch (error) {
+      this.logger.error(
+        `User ${followerId} unfollow failed for ${followingId}: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { unfollowed: false };
     }
+  }
 
-    /**
-     * Check if user is following another user
-     */
-    async isFollowing(followerId: string, followingId: string): Promise<boolean> {
-        const follow = await this.knex('follows')
-            .where({ follower_id: followerId, following_id: followingId })
-            .first();
+  /**
+   * Toggle follow
+   */
+  async toggleFollow(
+    followerId: string,
+    followingId: string,
+  ): Promise<{ following: boolean }> {
+    const existing = await this.followsRepository.findUnique(
+      followerId,
+      followingId,
+    );
 
-        return !!follow;
+    if (existing) {
+      await this.unfollowUser(followerId, followingId);
+      return { following: false };
+    } else {
+      await this.followUser(followerId, followingId);
+      return { following: true };
     }
+  }
 
-    /**
-     * Get user's followers
-     */
-    async getFollowers(userId: string, limit = 20, offset = 0): Promise<{ followers: Follow[]; total: number }> {
-        const [followers, countResult] = await Promise.all([
-            this.knex('follows')
-                .where({ following_id: userId })
-                .orderBy('created_at', 'desc')
-                .limit(limit)
-                .offset(offset),
-            this.knex('follows')
-                .where({ following_id: userId })
-                .count('follower_id as count')
-                .first(),
-        ]);
+  /**
+   * Check if user is following another user
+   */
+  async isFollowing(followerId: string, followingId: string): Promise<boolean> {
+    const follow = await this.followsRepository.findUnique(
+      followerId,
+      followingId,
+    );
+    return !!follow;
+  }
 
-        return {
-            followers,
-            total: Number(countResult?.count || 0),
-        };
-    }
+  /**
+   * Get user's followers
+   */
+  async getFollowers(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<{ followers: Follow[]; total: number }> {
+    const [followers, total] = await Promise.all([
+      this.followsRepository.getFollowers(userId, limit, offset),
+      this.followsRepository.countFollowers(userId),
+    ]);
 
-    /**
-     * Get users that a user is following
-     */
-    async getFollowing(userId: string, limit = 20, offset = 0): Promise<{ following: Follow[]; total: number }> {
-        const [following, countResult] = await Promise.all([
-            this.knex('follows')
-                .where({ follower_id: userId })
-                .orderBy('created_at', 'desc')
-                .limit(limit)
-                .offset(offset),
-            this.knex('follows')
-                .where({ follower_id: userId })
-                .count('following_id as count')
-                .first(),
-        ]);
+    return {
+      followers: followers.map((f) => this.mapToEntity(f)),
+      total,
+    };
+  }
 
-        return {
-            following,
-            total: Number(countResult?.count || 0),
-        };
-    }
+  /**
+   * Get users that a user is following
+   */
+  async getFollowing(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<{ following: Follow[]; total: number }> {
+    const [following, total] = await Promise.all([
+      this.followsRepository.getFollowing(userId, limit, offset),
+      this.followsRepository.countFollowing(userId),
+    ]);
 
-    /**
-     * Get follow stats for a user
-     */
-    async getFollowStats(userId: string): Promise<FollowStats> {
-        const [followersResult, followingResult] = await Promise.all([
-            this.knex('follows')
-                .where({ following_id: userId })
-                .count('follower_id as count')
-                .first(),
-            this.knex('follows')
-                .where({ follower_id: userId })
-                .count('following_id as count')
-                .first(),
-        ]);
+    return {
+      following: following.map((f) => this.mapToEntity(f)),
+      total,
+    };
+  }
 
-        return {
-            user_id: userId,
-            followers_count: Number(followersResult?.count || 0),
-            following_count: Number(followingResult?.count || 0),
-        };
-    }
+  /**
+   * Get follow stats for a user
+   */
+  async getFollowStats(userId: string): Promise<FollowStats> {
+    const [followersCount, followingCount] = await Promise.all([
+      this.followsRepository.countFollowers(userId),
+      this.followsRepository.countFollowing(userId),
+    ]);
 
-    /**
-     * Get follower IDs (useful for personalization)
-     */
-    async getFollowingIds(userId: string): Promise<string[]> {
-        const results = await this.knex('follows')
-            .where({ follower_id: userId })
-            .select('following_id');
+    return {
+      user_id: userId,
+      followers_count: followersCount,
+      following_count: followingCount,
+    };
+  }
 
-        return results.map(r => r.following_id);
-    }
+  async getFollowingIds(userId: string): Promise<string[]> {
+    return this.followsRepository.findFollowingIds(userId);
+  }
 
-    /**
-     * Get mutual follows (users who follow each other)
-     */
-    async getMutualFollows(userId: string): Promise<string[]> {
-        const results = await this.knex('follows as f1')
-            .join('follows as f2', function () {
-                this.on('f1.follower_id', '=', 'f2.following_id')
-                    .andOn('f1.following_id', '=', 'f2.follower_id');
-            })
-            .where('f1.follower_id', userId)
-            .select('f1.following_id');
+  async getMutualFollows(userId: string): Promise<string[]> {
+    return this.followsRepository.findMutualFollows(userId);
+  }
 
-        return results.map(r => r.following_id);
-    }
+  async getBatchFollowerCounts(
+    userIds: string[],
+  ): Promise<Record<string, number>> {
+    return this.followsRepository.countFollowersBatch(userIds);
+  }
 
-    /**
-     * Get batch follower counts
-     */
-    async getBatchFollowerCounts(userIds: string[]): Promise<Record<string, number>> {
-        if (!userIds.length) return {};
-
-        const results = await this.knex('follows')
-            .select('following_id')
-            .count('follower_id as count')
-            .whereIn('following_id', userIds)
-            .groupBy('following_id');
-
-        const counts: Record<string, number> = {};
-        for (const row of results) {
-            counts[row.following_id] = Number(row.count);
-        }
-
-        for (const id of userIds) {
-            if (!(id in counts)) {
-                counts[id] = 0;
-            }
-        }
-
-        return counts;
-    }
+  private mapToEntity(data: PrismaFollow): Follow {
+    return {
+      follower_id: data.follower_id,
+      following_id: data.following_id,
+      created_at: data.created_at?.toISOString() || '',
+    };
+  }
 }

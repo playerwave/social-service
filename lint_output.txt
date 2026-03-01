@@ -1,0 +1,47 @@
+
+> social-service@0.0.1 lint
+> eslint "{src,apps,libs,test}/**/*.ts" --fix
+
+
+/home/thanaphat/Desktop/Learning Project/Learning Angular/wave-blog/microservice/social-service/src/aggregation/aggregation.service.ts
+  328:28  error  Unexpected any. Specify a different type                         @typescript-eslint/no-explicit-any
+  330:7   error  Unsafe assignment of an `any` value                              @typescript-eslint/no-unsafe-assignment
+  330:21  error  Unsafe member access .blog_id on an `any` value                  @typescript-eslint/no-unsafe-member-access
+  331:32  error  Unsafe member access .total_views on an `any` value              @typescript-eslint/no-unsafe-member-access
+  332:32  error  Unsafe member access .total_likes on an `any` value              @typescript-eslint/no-unsafe-member-access
+  333:35  error  Unsafe member access .total_comments on an `any` value           @typescript-eslint/no-unsafe-member-access
+  334:33  error  Unsafe member access .total_shares on an `any` value             @typescript-eslint/no-unsafe-member-access
+  335:36  error  Unsafe member access .total_bookmarks on an `any` value          @typescript-eslint/no-unsafe-member-access
+  336:44  error  Unsafe member access .total_read_time_seconds on an `any` value  @typescript-eslint/no-unsafe-member-access
+  337:37  error  Unsafe member access .avg_scroll_depth on an `any` value         @typescript-eslint/no-unsafe-member-access
+  338:35  error  Unsafe member access .unique_readers on an `any` value           @typescript-eslint/no-unsafe-member-access
+  339:37  error  Unsafe member access .engagement_score on an `any` value         @typescript-eslint/no-unsafe-member-access
+  340:35  error  Unsafe member access .trending_score on an `any` value           @typescript-eslint/no-unsafe-member-access
+  341:34  error  Unsafe member access .quality_score on an `any` value            @typescript-eslint/no-unsafe-member-access
+  342:35  error  Unsafe member access .views_last_24h on an `any` value           @typescript-eslint/no-unsafe-member-access
+  343:34  error  Unsafe member access .views_last_7d on an `any` value            @typescript-eslint/no-unsafe-member-access
+  344:35  error  Unsafe member access .likes_last_24h on an `any` value           @typescript-eslint/no-unsafe-member-access
+  345:34  error  Unsafe member access .likes_last_7d on an `any` value            @typescript-eslint/no-unsafe-member-access
+  346:7   error  Unsafe assignment of an `any` value                              @typescript-eslint/no-unsafe-assignment
+  347:9   error  Unsafe call of an `any` typed value                              @typescript-eslint/no-unsafe-call
+  347:14  error  Unsafe member access .last_updated on an `any` value             @typescript-eslint/no-unsafe-member-access
+  348:7   error  Unsafe assignment of an `any` value                              @typescript-eslint/no-unsafe-assignment
+  348:19  error  Unsafe call of an `any` typed value                              @typescript-eslint/no-unsafe-call
+  348:24  error  Unsafe member access .created_at on an `any` value               @typescript-eslint/no-unsafe-member-access
+
+/home/thanaphat/Desktop/Learning Project/Learning Angular/wave-blog/microservice/social-service/src/comments/comments.service.ts
+  169:34  error  Unexpected any. Specify a different type                                                                                                                                                                        @typescript-eslint/no-explicit-any
+  170:37  error  Unsafe argument of type `any` assigned to a parameter of type `{ id: string; user_id: string; blog_id: string; created_at: Date | null; updated_at: Date | null; parent_id: string | null; content: string; }`  @typescript-eslint/no-unsafe-argument
+  171:14  error  Unsafe member access .replies on an `any` value                                                                                                                                                                 @typescript-eslint/no-unsafe-member-access
+  172:30  error  Unsafe member access .replies on an `any` value                                                                                                                                                                 @typescript-eslint/no-unsafe-member-access
+  172:41  error  Unexpected any. Specify a different type                                                                                                                                                                        @typescript-eslint/no-explicit-any
+
+/home/thanaphat/Desktop/Learning Project/Learning Angular/wave-blog/microservice/social-service/src/follows/follows.service.ts
+  33:21  error  Unexpected any. Specify a different type      @typescript-eslint/no-explicit-any
+  38:15  error  Unsafe member access .code on an `any` value  @typescript-eslint/no-unsafe-member-access
+
+/home/thanaphat/Desktop/Learning Project/Learning Angular/wave-blog/microservice/social-service/src/likes/likes.service.ts
+  48:14  error  'error' is defined but never used  @typescript-eslint/no-unused-vars
+
+✖ 32 problems (32 errors, 0 warnings)
+

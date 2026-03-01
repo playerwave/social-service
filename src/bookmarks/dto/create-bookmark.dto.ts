@@ -1,19 +1,25 @@
-import { IsUUID, IsNotEmpty, IsOptional, IsString, MaxLength } from 'class-validator';
+import { IsUUID, IsNotEmpty, IsOptional, IsString } from 'class-validator';
 
 export class CreateBookmarkDto {
-    @IsUUID()
-    @IsNotEmpty()
-    blog_id: string;
+  @IsUUID()
+  @IsNotEmpty()
+  blog_id: string;
 
-    @IsString()
-    @IsOptional()
-    @MaxLength(100)
-    collection_name?: string;
+  @IsString()
+  @IsOptional()
+  collection_name?: string;
+
+  @IsUUID()
+  @IsOptional()
+  collection_id?: string;
 }
 
 export class MoveBookmarkDto {
-    @IsString()
-    @IsNotEmpty()
-    @MaxLength(100)
-    collection_name: string;
+  @IsString()
+  @IsOptional()
+  collection_name?: string;
+
+  @IsUUID()
+  @IsOptional()
+  collection_id?: string;
 }

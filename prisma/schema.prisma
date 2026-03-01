@@ -1,0 +1,123 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model Like {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String   @db.Uuid
+  blog_id    String   @db.Uuid
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+
+  @@unique([user_id, blog_id], map: "likes_user_id_blog_id_unique")
+  @@index([blog_id, created_at(sort: Desc)], map: "idx_likes_blog_id_created_at")
+  @@map("likes")
+}
+
+model Comment {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String    @db.Uuid
+  blog_id    String    @db.Uuid
+  parent_id  String?   @db.Uuid
+  content    String
+  created_at DateTime? @default(now()) @db.Timestamp(6)
+  updated_at DateTime? @default(now()) @db.Timestamp(6)
+  
+  parent     Comment?  @relation("CommentToComment", fields: [parent_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  replies    Comment[] @relation("CommentToComment")
+
+  @@index([blog_id, created_at(sort: Desc)], map: "idx_comments_blog_id_created_at")
+  @@index([parent_id], map: "idx_comments_parent_id")
+  @@map("comments")
+}
+
+model UserInteraction {
+  id                 String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id            String   @db.Uuid
+  blog_id            String   @db.Uuid
+  interaction_type   String   @db.VarChar(50)
+  duration_seconds   Int?
+  scroll_depth       Decimal? @db.Decimal(5, 2)
+  metadata          Json?
+  created_at         DateTime? @default(now()) @db.Timestamp(6)
+
+  @@index([interaction_type], map: "idx_user_interactions_type")
+  @@index([blog_id, created_at(sort: Desc)], map: "idx_user_interactions_blog_created")
+  @@index([user_id, created_at(sort: Desc)], map: "idx_user_interactions_user_created")
+  @@map("user_interactions")
+}
+
+model Bookmark {
+  id              String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id         String   @db.Uuid
+  blog_id         String   @db.Uuid
+  collection_name String?  @default("default") @db.VarChar(100)
+  collection_id   String?  @db.Uuid
+  created_at      DateTime? @default(now()) @db.Timestamp(6)
+
+  @@unique([user_id, blog_id], map: "bookmarks_user_id_blog_id_unique")
+  @@index([user_id, collection_name], map: "idx_bookmarks_user_collection")
+  @@index([blog_id, created_at(sort: Desc)], map: "idx_bookmarks_blog_created")
+  @@index([collection_id], map: "idx_bookmarks_collection_id")
+  @@map("bookmarks")
+}
+
+model Follow {
+  follower_id  String   @db.Uuid
+  following_id String   @db.Uuid
+  created_at   DateTime? @default(now()) @db.Timestamp(6)
+
+  @@id([follower_id, following_id])
+  @@index([follower_id, created_at(sort: Desc)], map: "idx_follows_follower_created")
+  @@index([following_id, created_at(sort: Desc)], map: "idx_follows_following_created")
+  @@map("follows")
+}
+
+model BlogEngagementStats {
+  blog_id                  String   @id @db.Uuid
+  total_views              Int?     @default(0)
+  total_likes              Int?     @default(0)
+  total_comments           Int?     @default(0)
+  total_shares             Int?     @default(0)
+  total_bookmarks          Int?     @default(0)
+  total_read_time_seconds  BigInt?  @default(0)
+  avg_scroll_depth         Decimal? @default(0) @db.Decimal(5, 2)
+  unique_readers           Int?     @default(0)
+  engagement_score         Decimal? @default(0) @db.Decimal(10, 4)
+  trending_score           Decimal? @default(0) @db.Decimal(10, 4)
+  quality_score            Decimal? @default(0) @db.Decimal(10, 4)
+  views_last_24h           Int?     @default(0)
+  views_last_7d            Int?     @default(0)
+  likes_last_24h           Int?     @default(0)
+  likes_last_7d            Int?     @default(0)
+  last_updated             DateTime? @default(now()) @db.Timestamp(6)
+  created_at               DateTime? @default(now()) @db.Timestamp(6)
+
+  @@index([engagement_score(sort: Desc)], map: "idx_blog_stats_engagement")
+  @@index([trending_score(sort: Desc)], map: "idx_blog_stats_trending")
+  @@index([quality_score(sort: Desc)], map: "idx_blog_stats_quality")
+  @@map("blog_engagement_stats")
+}
+
+model UserPreference {
+  user_id                  String   @id @db.Uuid
+  tag_weights              Json?    @default("{}")
+  author_weights           Json?    @default("{}")
+  avg_read_time_seconds    Int?     @default(0)
+  avg_scroll_depth         Decimal? @default(0) @db.Decimal(5, 2)
+  total_blogs_read        Int?     @default(0)
+  total_likes_given        Int?     @default(0)
+  total_comments_made      Int?     @default(0)
+  total_bookmarks          Int?     @default(0)
+  preferred_content_length String?  @default("medium") @db.VarChar(20)
+  last_active              DateTime? @default(now()) @db.Timestamp(6)
+  active_hours             Json?    @default("{}")
+  updated_at               DateTime? @default(now()) @db.Timestamp(6)
+  created_at               DateTime? @default(now()) @db.Timestamp(6)
+
+  @@index([last_active(sort: Desc)], map: "idx_user_prefs_last_active")
+  @@map("user_preferences")
+}

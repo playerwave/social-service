@@ -1,181 +1,144 @@
-import { Injectable, Inject, Logger, ConflictException } from '@nestjs/common';
-import { Knex } from 'knex';
+import { Injectable, Logger, ConflictException } from '@nestjs/common';
+import { LikesRepository } from './likes.repository';
 import { Like } from './entities/like.entity';
+import { Like as PrismaLike } from '@prisma/client';
 
 @Injectable()
 export class LikesService {
-    private readonly logger = new Logger(LikesService.name);
+  private readonly logger = new Logger(LikesService.name);
 
-    constructor(
-        @Inject('KNEX_CONNECTION') private readonly knex: Knex,
-    ) { }
+  constructor(private readonly likesRepository: LikesRepository) {}
 
-    /**
-     * Like a blog
-     */
-    async likeBlog(userId: string, blogId: string): Promise<Like> {
-        try {
-            const [like] = await this.knex('likes')
-                .insert({
-                    user_id: userId,
-                    blog_id: blogId,
-                })
-                .returning('*');
+  /**
+   * Like a blog post
+   */
+  async likeBlog(userId: string, blogId: string): Promise<Like> {
+    try {
+      const like = await this.likesRepository.create({
+        user_id: userId,
+        blog_id: blogId,
+      });
 
-            this.logger.log(`User ${userId} liked blog ${blogId}`);
-            return like;
-        } catch (error: any) {
-            // Handle duplicate like (unique constraint violation)
-            if (error.code === '23505') {
-                throw new ConflictException('User already liked this blog');
-            }
-            throw error;
-        }
+      this.logger.log(`User ${userId} liked blog ${blogId}`);
+      return this.mapToEntity(like);
+    } catch (error: unknown) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Already liked this blog');
+      }
+      throw error;
     }
+  }
 
-    /**
-     * Unlike a blog
-     */
-    async unlikeBlog(userId: string, blogId: string): Promise<{ deleted: boolean }> {
-        const deletedCount = await this.knex('likes')
-            .where({ user_id: userId, blog_id: blogId })
-            .del();
-
-        this.logger.log(`User ${userId} unliked blog ${blogId}, deleted: ${deletedCount}`);
-        return { deleted: deletedCount > 0 };
+  /**
+   * Unlike a blog post
+   */
+  async unlikeBlog(
+    userId: string,
+    blogId: string,
+  ): Promise<{ unliked: boolean }> {
+    try {
+      await this.likesRepository.delete(userId, blogId);
+      this.logger.log(`User ${userId} unliked blog ${blogId}`);
+      return { unliked: true };
+    } catch {
+      // If doesn't exist, still return success for idempotency
+      return { unliked: true };
     }
+  }
 
-    /**
-     * Toggle like status (like if not liked, unlike if liked)
-     */
-    async toggleLike(userId: string, blogId: string): Promise<{ liked: boolean; likeCount: number }> {
-        const existingLike = await this.knex('likes')
-            .where({ user_id: userId, blog_id: blogId })
-            .first();
+  /**
+   * Toggle like status
+   */
+  async toggleLike(
+    userId: string,
+    blogId: string,
+  ): Promise<{ liked: boolean }> {
+    const existing = await this.likesRepository.findUnique(userId, blogId);
 
-        if (existingLike) {
-            await this.unlikeBlog(userId, blogId);
-            const likeCount = await this.getLikeCount(blogId);
-            return { liked: false, likeCount };
-        } else {
-            await this.likeBlog(userId, blogId);
-            const likeCount = await this.getLikeCount(blogId);
-            return { liked: true, likeCount };
-        }
+    if (existing) {
+      await this.unlikeBlog(userId, blogId);
+      return { liked: false };
+    } else {
+      await this.likeBlog(userId, blogId);
+      return { liked: true };
     }
+  }
 
-    /**
-     * Get total like count for a blog
-     */
-    async getLikeCount(blogId: string): Promise<number> {
-        const result = await this.knex('likes')
-            .where({ blog_id: blogId })
-            .count('id as count')
-            .first();
+  /**
+   * Check if user has liked a blog
+   */
+  async hasUserLiked(userId: string, blogId: string): Promise<boolean> {
+    const like = await this.likesRepository.findUnique(userId, blogId);
+    return !!like;
+  }
 
-        return Number(result?.count || 0);
-    }
+  /**
+   * Get like count for a blog
+   */
+  async getLikeCount(blogId: string): Promise<number> {
+    return this.likesRepository.countByBlogId(blogId);
+  }
 
-    /**
-     * Check if user has liked a blog
-     */
-    async hasUserLiked(userId: string, blogId: string): Promise<boolean> {
-        const like = await this.knex('likes')
-            .where({ user_id: userId, blog_id: blogId })
-            .first();
+  /**
+   * Get all blogs liked by a user
+   */
+  async getUserLikedBlogs(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<{ blogs: Like[]; total: number }> {
+    const [likes, total] = await Promise.all([
+      this.likesRepository.findByUserId(userId, limit, offset),
+      this.likesRepository.countByUserId(userId),
+    ]);
 
-        return !!like;
-    }
+    return {
+      blogs: likes.map((l) => this.mapToEntity(l)),
+      total,
+    };
+  }
 
-    /**
-     * Get all blogs liked by a user
-     */
-    async getUserLikedBlogs(userId: string, limit = 20, offset = 0): Promise<{ likes: Like[]; total: number }> {
-        const [likes, countResult] = await Promise.all([
-            this.knex('likes')
-                .where({ user_id: userId })
-                .orderBy('created_at', 'desc')
-                .limit(limit)
-                .offset(offset),
-            this.knex('likes')
-                .where({ user_id: userId })
-                .count('id as count')
-                .first(),
-        ]);
+  /**
+   * Get users who liked a blog
+   */
+  async getBlogLikers(
+    blogId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<{ users: Like[]; total: number }> {
+    const [likes, total] = await Promise.all([
+      this.likesRepository.findByBlogId(blogId, limit, offset),
+      this.likesRepository.countByBlogId(blogId),
+    ]);
 
-        return {
-            likes,
-            total: Number(countResult?.count || 0),
-        };
-    }
+    return {
+      users: likes.map((l) => this.mapToEntity(l)),
+      total,
+    };
+  }
 
-    /**
-     * Get users who liked a blog
-     */
-    async getBlogLikers(blogId: string, limit = 20, offset = 0): Promise<{ likes: Like[]; total: number }> {
-        const [likes, countResult] = await Promise.all([
-            this.knex('likes')
-                .where({ blog_id: blogId })
-                .orderBy('created_at', 'desc')
-                .limit(limit)
-                .offset(offset),
-            this.knex('likes')
-                .where({ blog_id: blogId })
-                .count('id as count')
-                .first(),
-        ]);
+  async getBatchLikeCounts(blogIds: string[]): Promise<Record<string, number>> {
+    return this.likesRepository.countByBlogIds(blogIds);
+  }
 
-        return {
-            likes,
-            total: Number(countResult?.count || 0),
-        };
-    }
+  async getBatchUserLiked(
+    userId: string,
+    blogIds: string[],
+  ): Promise<Record<string, boolean>> {
+    return this.likesRepository.findUserLikesForBlogs(userId, blogIds);
+  }
 
-    /**
-     * Get like counts for multiple blogs (batch)
-     */
-    async getBatchLikeCounts(blogIds: string[]): Promise<Record<string, number>> {
-        if (!blogIds.length) return {};
-
-        const results = await this.knex('likes')
-            .select('blog_id')
-            .count('id as count')
-            .whereIn('blog_id', blogIds)
-            .groupBy('blog_id');
-
-        const counts: Record<string, number> = {};
-        for (const row of results) {
-            counts[row.blog_id] = Number(row.count);
-        }
-
-        // Fill in zeros for blogs with no likes
-        for (const id of blogIds) {
-            if (!(id in counts)) {
-                counts[id] = 0;
-            }
-        }
-
-        return counts;
-    }
-
-    /**
-     * Get user like status for multiple blogs (batch)
-     */
-    async getBatchUserLiked(userId: string, blogIds: string[]): Promise<Record<string, boolean>> {
-        if (!userId || !blogIds.length) return {};
-
-        const results = await this.knex('likes')
-            .select('blog_id')
-            .where('user_id', userId)
-            .whereIn('blog_id', blogIds);
-
-        const likedMap: Record<string, boolean> = {};
-        const likedIds = new Set(results.map(row => row.blog_id));
-
-        for (const id of blogIds) {
-            likedMap[id] = likedIds.has(id);
-        }
-
-        return likedMap;
-    }
+  private mapToEntity(data: PrismaLike): Like {
+    return {
+      id: data.id,
+      user_id: data.user_id,
+      blog_id: data.blog_id,
+      created_at: data.created_at?.toISOString() || '',
+    };
+  }
 }

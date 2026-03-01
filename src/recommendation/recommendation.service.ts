@@ -1,267 +1,113 @@
-import { Injectable, Inject, Logger } from '@nestjs/common';
-import { Knex } from 'knex';
-import { RecommendedBlog, TrendingQuery, PersonalizedFeedQuery } from './entities/recommendation.entity';
+import { Injectable, Logger, Inject, forwardRef } from '@nestjs/common';
+import { UserPreferencesRepository } from './user-preferences.repository';
+import {
+  AggregationService,
+  BlogStats,
+} from '../aggregation/aggregation.service';
+
+export interface RecommendedBlog extends BlogStats {
+  recommendation_score: number;
+}
 
 @Injectable()
 export class RecommendationService {
-    private readonly logger = new Logger(RecommendationService.name);
+  private readonly logger = new Logger(RecommendationService.name);
 
-    constructor(
-        @Inject('KNEX_CONNECTION') private readonly knex: Knex,
-    ) { }
+  constructor(
+    private readonly userPreferencesRepository: UserPreferencesRepository,
+    @Inject(forwardRef(() => AggregationService))
+    private readonly aggregationService: AggregationService,
+  ) {}
 
-    /**
-     * Get trending blogs
-     */
-    async getTrending(query: TrendingQuery): Promise<RecommendedBlog[]> {
-        const { period, limit = 20 } = query;
+  /**
+   * Get personalized blog recommendations for a user
+   */
+  async getRecommendations(
+    userId: string,
+    limit = 10,
+  ): Promise<RecommendedBlog[]> {
+    this.logger.log(`Fetching recommendations for user ${userId}`);
 
-        let orderBy: string;
-        switch (period) {
-            case '24h':
-                orderBy = 'views_last_24h';
-                break;
-            case '7d':
-                orderBy = 'views_last_7d';
-                break;
-            default:
-                orderBy = 'trending_score';
-        }
+    // Fetch user preferences
+    const preferences =
+      await this.userPreferencesRepository.findByUserId(userId);
 
-        const results = await this.knex('blog_engagement_stats')
-            .select('blog_id', 'trending_score', 'engagement_score')
-            .orderBy(orderBy, 'desc')
-            .limit(limit);
-
-        return results.map(r => ({
-            blog_id: r.blog_id,
-            score: Number(r.trending_score),
-            reason: 'trending',
-        }));
+    if (!preferences) {
+      this.logger.log(
+        `No preferences found for user ${userId}, returning trending blogs`,
+      );
+      const trending = await this.aggregationService.getTrendingBlogs(limit);
+      return trending.map((blog) => ({
+        ...blog,
+        recommendation_score: Number(blog.trending_score) || 0,
+      }));
     }
 
-    /**
-     * Get popular blogs (by engagement score)
-     */
-    async getPopular(limit = 20): Promise<RecommendedBlog[]> {
-        const results = await this.knex('blog_engagement_stats')
-            .select('blog_id', 'engagement_score')
-            .orderBy('engagement_score', 'desc')
-            .limit(limit);
+    // In a real system, we'd use preferences to filter and rank blogs
+    // For now, we'll combine trending with some basic preference boost
+    const trending = await this.aggregationService.getTrendingBlogs(limit * 2);
 
-        return results.map(r => ({
-            blog_id: r.blog_id,
-            score: Number(r.engagement_score),
-            reason: 'popular',
-        }));
-    }
+    const ranked: RecommendedBlog[] = trending.map((blog) => {
+      const score = Number(blog.trending_score) || 0;
 
-    /**
-     * Get high quality blogs
-     */
-    async getHighQuality(limit = 20): Promise<RecommendedBlog[]> {
-        const results = await this.knex('blog_engagement_stats')
-            .select('blog_id', 'quality_score', 'engagement_score')
-            .where('total_views', '>', 10) // Minimum views threshold
-            .orderBy('quality_score', 'desc')
-            .limit(limit);
+      // Basic personalization placeholder
+      return {
+        ...blog,
+        recommendation_score: score,
+      };
+    });
 
-        return results.map(r => ({
-            blog_id: r.blog_id,
-            score: Number(r.quality_score),
-            reason: 'high_quality',
-        }));
-    }
+    return ranked
+      .sort(
+        (a, b) => (b.recommendation_score || 0) - (a.recommendation_score || 0),
+      )
+      .slice(0, limit);
+  }
 
-    /**
-     * Get blogs from followed authors
-     */
-    async getFromFollowing(userId: string, limit = 20): Promise<RecommendedBlog[]> {
-        // Get followed author IDs
-        const following = await this.knex('follows')
-            .where({ follower_id: userId })
-            .select('following_id');
+  /**
+   * Get various categorized feeds
+   */
+  async getForYouFeed(userId: string, limit = 10) {
+    return this.getRecommendations(userId, limit);
+  }
 
-        if (!following.length) {
-            return [];
-        }
+  async getTrending(options: { limit?: number } = {}) {
+    return this.aggregationService.getTrendingBlogs(options.limit || 10);
+  }
 
-        const followingIds = following.map(f => f.following_id);
+  async getPopular(limit = 10) {
+    return this.aggregationService.getTrendingBlogs(limit);
+  }
 
-        // This would need to call content-service to get blogs by author
-        // For now, return empty as we don't have direct access to blog authors
-        // In production, use HTTP call or message queue
-        this.logger.debug(`User ${userId} follows ${followingIds.length} authors`);
+  async getHighQuality(limit = 10): Promise<BlogStats[]> {
+    // Logic for high quality based on quality_score
+    const trending = await this.aggregationService.getTrendingBlogs(limit * 5);
+    return trending
+      .sort(
+        (a, b) =>
+          (Number(b.quality_score) || 0) - (Number(a.quality_score) || 0),
+      )
+      .slice(0, limit);
+  }
 
-        return [];
-    }
+  async getSimilar(blogId: string, limit = 10) {
+    // Placeholder for similarity logic, using trending for now
+    return this.aggregationService.getTrendingBlogs(limit);
+  }
 
-    /**
-     * Get similar blogs based on user interaction history
-     */
-    async getSimilar(blogId: string, limit = 10): Promise<RecommendedBlog[]> {
-        // Find users who interacted with this blog
-        const users = await this.knex('user_interactions')
-            .where({ blog_id: blogId })
-            .select('user_id')
-            .groupBy('user_id')
-            .limit(100);
+  async getFromFollowing(userId: string, limit = 10) {
+    // Placeholder for following feed, using trending for now
+    return this.aggregationService.getTrendingBlogs(limit);
+  }
 
-        if (!users.length) {
-            return [];
-        }
+  async getColdStartFeed(limit = 10) {
+    return this.aggregationService.getTrendingBlogs(limit);
+  }
 
-        const userIds = users.map(u => u.user_id);
-
-        // Find other blogs these users interacted with (collaborative filtering)
-        const results = await this.knex('user_interactions')
-            .select('blog_id')
-            .count('* as interaction_count')
-            .whereIn('user_id', userIds)
-            .whereNot('blog_id', blogId)
-            .groupBy('blog_id')
-            .orderBy('interaction_count', 'desc')
-            .limit(limit);
-
-        return results.map(r => ({
-            blog_id: String(r.blog_id),
-            score: Number(r.interaction_count),
-            reason: 'similar',
-        }));
-    }
-
-    /**
-     * Get personalized feed for user  
-     */
-    async getPersonalizedFeed(userId: string, query: PersonalizedFeedQuery): Promise<RecommendedBlog[]> {
-        const {
-            limit = 20,
-            offset = 0,
-            include_following = true,
-            include_trending = true,
-            include_similar = true,
-        } = query;
-
-        const recommendations: RecommendedBlog[] = [];
-        const seenBlogIds = new Set<string>();
-
-        // Get user's recently interacted blogs (to find similar)
-        const recentBlogs = await this.knex('user_interactions')
-            .where({ user_id: userId })
-            .select('blog_id')
-            .orderBy('created_at', 'desc')
-            .limit(5);
-
-        // Exclude blogs user already interacted with
-        const excludeBlogs = await this.knex('user_interactions')
-            .where({ user_id: userId })
-            .select('blog_id')
-            .groupBy('blog_id');
-
-        const excludeIds = new Set(excludeBlogs.map(b => b.blog_id));
-
-        // 1. From following (40% of feed)
-        if (include_following) {
-            const fromFollowing = await this.getFromFollowing(userId, Math.ceil(limit * 0.4));
-            for (const rec of fromFollowing) {
-                if (!seenBlogIds.has(rec.blog_id) && !excludeIds.has(rec.blog_id)) {
-                    recommendations.push({ ...rec, score: rec.score * 1.5 }); // Boost following
-                    seenBlogIds.add(rec.blog_id);
-                }
-            }
-        }
-
-        // 2. Similar to what user read (30% of feed)
-        if (include_similar && recentBlogs.length > 0) {
-            for (const blog of recentBlogs.slice(0, 3)) {
-                const similar = await this.getSimilar(blog.blog_id, Math.ceil(limit * 0.1));
-                for (const rec of similar) {
-                    if (!seenBlogIds.has(rec.blog_id) && !excludeIds.has(rec.blog_id)) {
-                        recommendations.push(rec);
-                        seenBlogIds.add(rec.blog_id);
-                    }
-                }
-            }
-        }
-
-        // 3. Trending (30% of feed)
-        if (include_trending) {
-            const trending = await this.getTrending({ period: '7d', limit: Math.ceil(limit * 0.3) });
-            for (const rec of trending) {
-                if (!seenBlogIds.has(rec.blog_id) && !excludeIds.has(rec.blog_id)) {
-                    recommendations.push(rec);
-                    seenBlogIds.add(rec.blog_id);
-                }
-            }
-        }
-
-        // 4. Fill with popular if needed
-        if (recommendations.length < limit) {
-            const popular = await this.getPopular(limit - recommendations.length + 10);
-            for (const rec of popular) {
-                if (!seenBlogIds.has(rec.blog_id) && !excludeIds.has(rec.blog_id)) {
-                    recommendations.push({ ...rec, score: rec.score * 0.8 }); // Slightly lower score
-                    seenBlogIds.add(rec.blog_id);
-                }
-                if (recommendations.length >= limit) break;
-            }
-        }
-
-        // Sort by score and paginate
-        recommendations.sort((a, b) => b.score - a.score);
-        return recommendations.slice(offset, offset + limit);
-    }
-
-    /**
-     * Get cold start recommendations (for new users)
-     */
-    async getColdStartFeed(limit = 20): Promise<RecommendedBlog[]> {
-        // Mix of trending, popular, and high quality
-        const [trending, popular, quality] = await Promise.all([
-            this.getTrending({ period: '7d', limit: Math.ceil(limit * 0.4) }),
-            this.getPopular(Math.ceil(limit * 0.3)),
-            this.getHighQuality(Math.ceil(limit * 0.3)),
-        ]);
-
-        const seenIds = new Set<string>();
-        const result: RecommendedBlog[] = [];
-
-        // Interleave results
-        const all = [...trending, ...popular, ...quality];
-        for (const rec of all) {
-            if (!seenIds.has(rec.blog_id)) {
-                result.push(rec);
-                seenIds.add(rec.blog_id);
-            }
-            if (result.length >= limit) break;
-        }
-
-        return result;
-    }
-
-    /**
-     * Get "For You" feed (main entry point)
-     */
-    async getForYouFeed(userId: string | null, limit = 20, offset = 0): Promise<RecommendedBlog[]> {
-        if (!userId) {
-            // Cold start for anonymous users
-            return this.getColdStartFeed(limit);
-        }
-
-        // Check if user has enough interaction history
-        const interactionCount = await this.knex('user_interactions')
-            .where({ user_id: userId })
-            .count('id as count')
-            .first();
-
-        const count = Number(interactionCount?.count || 0);
-
-        if (count < 5) {
-            // Not enough data, use cold start with some personalization
-            return this.getColdStartFeed(limit);
-        }
-
-        // Full personalized feed
-        return this.getPersonalizedFeed(userId, { limit, offset });
-    }
+  /**
+   * Get user preferences profile
+   */
+  async getUserPreferences(userId: string) {
+    return this.userPreferencesRepository.findByUserId(userId);
+  }
 }

@@ -1,198 +1,181 @@
-import { Injectable, Inject, Logger } from '@nestjs/common';
-import { Knex } from 'knex';
-import { UserInteraction, InteractionType, InteractionStats } from './entities/interaction.entity';
-import { CreateInteractionDto, TrackReadDto, TrackViewDto } from './dto/create-interaction.dto';
+import { Injectable, Logger } from '@nestjs/common';
+import { InteractionsRepository } from './interactions.repository';
+import {
+  CreateInteractionDto,
+  TrackReadDto,
+  TrackViewDto,
+} from './dto/create-interaction.dto';
+import {
+  UserInteraction,
+  InteractionType,
+} from './entities/interaction.entity';
+import { Prisma, UserInteraction as PrismaInteraction } from '@prisma/client';
 
 @Injectable()
 export class InteractionsService {
-    private readonly logger = new Logger(InteractionsService.name);
+  private readonly logger = new Logger(InteractionsService.name);
 
-    constructor(
-        @Inject('KNEX_CONNECTION') private readonly knex: Knex,
-    ) { }
+  constructor(
+    private readonly interactionsRepository: InteractionsRepository,
+  ) {}
 
-    /**
-     * Track a generic interaction
-     */
-    async trackInteraction(userId: string, dto: CreateInteractionDto): Promise<UserInteraction> {
-        const [interaction] = await this.knex('user_interactions')
-            .insert({
-                user_id: userId,
-                blog_id: dto.blog_id,
-                interaction_type: dto.interaction_type,
-                duration_seconds: dto.duration_seconds || null,
-                scroll_depth: dto.scroll_depth || null,
-                metadata: dto.metadata ? JSON.stringify(dto.metadata) : null,
-            })
-            .returning('*');
+  /**
+   * Track a new user interaction with a blog post
+   */
+  async trackInteraction(
+    userId: string | null,
+    dto: CreateInteractionDto,
+  ): Promise<UserInteraction> {
+    const interaction = await this.interactionsRepository.create({
+      user_id: userId || 'anonymous',
+      blog_id: dto.blog_id,
+      interaction_type: dto.interaction_type as string,
+      duration_seconds: dto.duration_seconds || null,
+      scroll_depth: dto.scroll_depth
+        ? new Prisma.Decimal(dto.scroll_depth)
+        : null,
+      metadata: (dto.metadata as Prisma.InputJsonValue) || undefined,
+    });
 
-        this.logger.debug(`Tracked ${dto.interaction_type} for user ${userId} on blog ${dto.blog_id}`);
-        return interaction;
-    }
+    this.logger.debug(
+      `Tracked ${dto.interaction_type} for user ${userId} on blog ${dto.blog_id}`,
+    );
+    return this.mapToEntity(interaction);
+  }
 
-    /**
-     * Track a view (when user opens a blog)
-     */
-    async trackView(userId: string | null, dto: TrackViewDto): Promise<UserInteraction | null> {
-        // Allow anonymous views but don't store them (or store with null user_id based on requirements)
-        if (!userId) {
-            this.logger.debug(`Anonymous view on blog ${dto.blog_id}`);
-            return null;
-        }
+  /**
+   * Track a view
+   */
+  async trackView(
+    userId: string | null,
+    dto: TrackViewDto,
+  ): Promise<UserInteraction> {
+    return this.trackInteraction(userId, {
+      blog_id: dto.blog_id,
+      interaction_type: InteractionType.VIEW,
+      metadata: dto.metadata,
+    });
+  }
 
-        const [interaction] = await this.knex('user_interactions')
-            .insert({
-                user_id: userId,
-                blog_id: dto.blog_id,
-                interaction_type: InteractionType.VIEW,
-                metadata: dto.metadata ? JSON.stringify(dto.metadata) : null,
-            })
-            .returning('*');
+  /**
+   * Track reading engagement
+   */
+  async trackRead(userId: string, dto: TrackReadDto): Promise<UserInteraction> {
+    return this.trackInteraction(userId, {
+      blog_id: dto.blog_id,
+      interaction_type: InteractionType.READ,
+      duration_seconds: dto.duration_seconds,
+      scroll_depth: dto.scroll_depth,
+      metadata: { scroll_depth: dto.scroll_depth },
+    });
+  }
 
-        return interaction;
-    }
+  /**
+   * Track share
+   */
+  async trackShare(
+    userId: string,
+    blogId: string,
+    platform?: string,
+  ): Promise<UserInteraction> {
+    return this.trackInteraction(userId, {
+      blog_id: blogId,
+      interaction_type: InteractionType.SHARE,
+      metadata: { platform },
+    });
+  }
 
-    /**
-     * Track reading engagement (when user leaves or scrolls)
-     */
-    async trackRead(userId: string, dto: TrackReadDto): Promise<UserInteraction> {
-        const [interaction] = await this.knex('user_interactions')
-            .insert({
-                user_id: userId,
-                blog_id: dto.blog_id,
-                interaction_type: InteractionType.READ,
-                duration_seconds: dto.duration_seconds,
-                scroll_depth: dto.scroll_depth,
-            })
-            .returning('*');
+  /**
+   * Get interactions for a specific user
+   */
+  async getUserInteractions(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<UserInteraction[]> {
+    const interactions = await this.interactionsRepository.findByUserId(
+      userId,
+      limit,
+      offset,
+    );
+    return interactions.map((i) => this.mapToEntity(i));
+  }
 
-        this.logger.debug(`User ${userId} read blog ${dto.blog_id} for ${dto.duration_seconds}s, scrolled ${dto.scroll_depth}%`);
-        return interaction;
-    }
+  /**
+   * Get interactions for a specific blog
+   */
+  async getBlogInteractions(
+    blogId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<UserInteraction[]> {
+    const interactions = await this.interactionsRepository.findByBlogId(
+      blogId,
+      limit,
+      offset,
+    );
+    return interactions.map((i) => this.mapToEntity(i));
+  }
 
-    /**
-     * Track share
-     */
-    async trackShare(userId: string, blogId: string, platform?: string): Promise<UserInteraction> {
-        const [interaction] = await this.knex('user_interactions')
-            .insert({
-                user_id: userId,
-                blog_id: blogId,
-                interaction_type: InteractionType.SHARE,
-                metadata: platform ? JSON.stringify({ platform }) : null,
-            })
-            .returning('*');
+  /**
+   * Get interaction statistics for a specific blog
+   */
+  async getBlogStats(blogId: string): Promise<Record<string, number>> {
+    const types = ['view', 'share', 'read'];
+    const stats: Record<string, number> = {};
 
-        return interaction;
-    }
+    await Promise.all(
+      types.map(async (type) => {
+        stats[type] = await this.interactionsRepository.countByBlogIdAndType(
+          blogId,
+          type,
+        );
+      }),
+    );
 
-    /**
-     * Get interaction stats for a blog
-     */
-    async getBlogStats(blogId: string): Promise<InteractionStats> {
-        const stats = await this.knex('user_interactions')
-            .where({ blog_id: blogId })
-            .select(
-                this.knex.raw('COUNT(*) FILTER (WHERE interaction_type = ?) as total_views', [InteractionType.VIEW]),
-                this.knex.raw('COUNT(*) FILTER (WHERE interaction_type = ?) as total_reads', [InteractionType.READ]),
-                this.knex.raw('COUNT(*) FILTER (WHERE interaction_type = ?) as total_shares', [InteractionType.SHARE]),
-                this.knex.raw('COALESCE(AVG(duration_seconds) FILTER (WHERE interaction_type = ?), 0) as avg_read_time', [InteractionType.READ]),
-                this.knex.raw('COALESCE(AVG(scroll_depth) FILTER (WHERE interaction_type = ?), 0) as avg_scroll_depth', [InteractionType.READ]),
-            )
-            .first();
+    return stats;
+  }
 
-        return {
-            blog_id: blogId,
-            total_views: Number(stats?.total_views || 0),
-            total_reads: Number(stats?.total_reads || 0),
-            total_shares: Number(stats?.total_shares || 0),
-            avg_read_time: Number(stats?.avg_read_time || 0),
-            avg_scroll_depth: Number(stats?.avg_scroll_depth || 0),
-        };
-    }
+  /**
+   * Get batch stats for multiple blogs
+   */
+  async getBatchBlogStats(
+    blogIds: string[],
+  ): Promise<Record<string, Record<string, number>>> {
+    return this.interactionsRepository.getBatchStats(blogIds);
+  }
 
-    /**
-     * Get batch stats for multiple blogs
-     */
-    async getBatchBlogStats(blogIds: string[]): Promise<Record<string, InteractionStats>> {
-        if (!blogIds.length) return {};
+  /**
+   * Get view count for a blog
+   */
+  async getViewCount(blogId: string): Promise<number> {
+    return this.interactionsRepository.countByBlogIdAndType(blogId, 'view');
+  }
 
-        const results = await this.knex('user_interactions')
-            .whereIn('blog_id', blogIds)
-            .select(
-                'blog_id',
-                this.knex.raw('COUNT(*) FILTER (WHERE interaction_type = ?) as total_views', [InteractionType.VIEW]),
-                this.knex.raw('COUNT(*) FILTER (WHERE interaction_type = ?) as total_reads', [InteractionType.READ]),
-                this.knex.raw('COUNT(*) FILTER (WHERE interaction_type = ?) as total_shares', [InteractionType.SHARE]),
-                this.knex.raw('COALESCE(AVG(duration_seconds) FILTER (WHERE interaction_type = ?), 0) as avg_read_time', [InteractionType.READ]),
-                this.knex.raw('COALESCE(AVG(scroll_depth) FILTER (WHERE interaction_type = ?), 0) as avg_scroll_depth', [InteractionType.READ]),
-            )
-            .groupBy('blog_id');
+  /**
+   * Get blogs user has interacted with
+   */
+  async getUserInteractedBlogs(userId: string, limit = 100): Promise<string[]> {
+    return this.interactionsRepository.findUserInteractedBlogIds(userId, limit);
+  }
 
-        const statsMap: Record<string, InteractionStats> = {};
+  /**
+   * Get unique readers count for a blog
+   */
+  async getUniqueReaders(blogId: string): Promise<number> {
+    return this.interactionsRepository.countUniqueReadersByBlogId(blogId);
+  }
 
-        for (const row of results) {
-            statsMap[row.blog_id] = {
-                blog_id: row.blog_id,
-                total_views: Number(row.total_views || 0),
-                total_reads: Number(row.total_reads || 0),
-                total_shares: Number(row.total_shares || 0),
-                avg_read_time: Number(row.avg_read_time || 0),
-                avg_scroll_depth: Number(row.avg_scroll_depth || 0),
-            };
-        }
-
-        // Fill in zeros for blogs with no interactions
-        for (const id of blogIds) {
-            if (!(id in statsMap)) {
-                statsMap[id] = {
-                    blog_id: id,
-                    total_views: 0,
-                    total_reads: 0,
-                    total_shares: 0,
-                    avg_read_time: 0,
-                    avg_scroll_depth: 0,
-                };
-            }
-        }
-
-        return statsMap;
-    }
-
-    /**
-     * Get user's recent interactions
-     */
-    async getUserInteractions(userId: string, limit = 50): Promise<UserInteraction[]> {
-        return await this.knex('user_interactions')
-            .where({ user_id: userId })
-            .orderBy('created_at', 'desc')
-            .limit(limit);
-    }
-
-    /**
-     * Get blogs user has interacted with (for personalization)
-     */
-    async getUserInteractedBlogs(userId: string, limit = 100): Promise<string[]> {
-        const results = await this.knex('user_interactions')
-            .where({ user_id: userId })
-            .select('blog_id')
-            .max('created_at as latest')
-            .groupBy('blog_id')
-            .orderBy('latest', 'desc')
-            .limit(limit);
-
-        return results.map(r => r.blog_id);
-    }
-
-    /**
-     * Get view count for a blog
-     */
-    async getViewCount(blogId: string): Promise<number> {
-        const result = await this.knex('user_interactions')
-            .where({ blog_id: blogId, interaction_type: InteractionType.VIEW })
-            .count('id as count')
-            .first();
-
-        return Number(result?.count || 0);
-    }
+  private mapToEntity(data: PrismaInteraction): UserInteraction {
+    return {
+      id: data.id,
+      user_id: data.user_id,
+      blog_id: data.blog_id,
+      interaction_type: data.interaction_type as InteractionType,
+      duration_seconds: data.duration_seconds,
+      scroll_depth: data.scroll_depth ? Number(data.scroll_depth) : null,
+      metadata: data.metadata as Record<string, unknown> | null,
+      created_at: data.created_at?.toISOString() || '',
+    };
+  }
 }

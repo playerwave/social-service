@@ -1,198 +1,172 @@
-import { Injectable, Inject, Logger, ConflictException, NotFoundException } from '@nestjs/common';
-import { Knex } from 'knex';
+import {
+  Injectable,
+  Logger,
+  ConflictException,
+  NotFoundException,
+} from '@nestjs/common';
 import { Bookmark } from './entities/bookmark.entity';
 import { CreateBookmarkDto, MoveBookmarkDto } from './dto/create-bookmark.dto';
+import { BookmarksRepository } from './bookmarks.repository';
+import { Bookmark as PrismaBookmark } from '@prisma/client';
 
 @Injectable()
 export class BookmarksService {
-    private readonly logger = new Logger(BookmarksService.name);
+  private readonly logger = new Logger(BookmarksService.name);
 
-    constructor(
-        @Inject('KNEX_CONNECTION') private readonly knex: Knex,
-    ) { }
+  constructor(private readonly bookmarksRepository: BookmarksRepository) {}
 
-    /**
-     * Add a bookmark
-     */
-    async addBookmark(userId: string, dto: CreateBookmarkDto): Promise<Bookmark> {
-        try {
-            const [bookmark] = await this.knex('bookmarks')
-                .insert({
-                    user_id: userId,
-                    blog_id: dto.blog_id,
-                    collection_name: dto.collection_name || 'default',
-                })
-                .returning('*');
+  /**
+   * Add a bookmark
+   */
+  async create(
+    userId: string,
+    createBookmarkDto: CreateBookmarkDto,
+  ): Promise<Bookmark> {
+    try {
+      const bookmark = await this.bookmarksRepository.create({
+        user_id: userId,
+        blog_id: createBookmarkDto.blog_id,
+        collection_name: createBookmarkDto.collection_name,
+        collection_id: createBookmarkDto.collection_id,
+      });
 
-            this.logger.log(`User ${userId} bookmarked blog ${dto.blog_id}`);
-            return bookmark;
-        } catch (error: any) {
-            if (error.code === '23505') {
-                throw new ConflictException('Blog already bookmarked');
-            }
-            throw error;
-        }
+      this.logger.log(
+        `User ${userId} bookmarked blog ${createBookmarkDto.blog_id}`,
+      );
+      return this.mapToEntity(bookmark);
+    } catch (error: unknown) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'P2002'
+      ) {
+        throw new ConflictException('Already bookmarked this blog');
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Remove a bookmark
+   */
+  async delete(userId: string, blogId: string): Promise<{ deleted: boolean }> {
+    try {
+      await this.bookmarksRepository.delete(userId, blogId);
+      this.logger.log(`User ${userId} removed bookmark for blog ${blogId}`);
+      return { deleted: true };
+    } catch (error) {
+      this.logger.error(
+        `Failed to remove bookmark: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      return { deleted: false };
+    }
+  }
+
+  /**
+   * Toggle bookmark status
+   */
+  async toggleBookmark(
+    userId: string,
+    blogId: string,
+    dto: CreateBookmarkDto,
+  ): Promise<{ bookmarked: boolean }> {
+    const existing = await this.bookmarksRepository.findUnique(userId, blogId);
+
+    if (existing) {
+      await this.delete(userId, blogId);
+      return { bookmarked: false };
+    } else {
+      await this.create(userId, dto);
+      return { bookmarked: true };
+    }
+  }
+
+  /**
+   * Check if user bookmarked a blog
+   */
+  async isBookmarked(userId: string, blogId: string): Promise<boolean> {
+    const bookmark = await this.bookmarksRepository.findUnique(userId, blogId);
+    return !!bookmark;
+  }
+
+  /**
+   * Get user's bookmarks
+   */
+  async findByUser(
+    userId: string,
+    limit = 20,
+    offset = 0,
+  ): Promise<{ bookmarks: Bookmark[]; total: number }> {
+    const [bookmarks, total] = await Promise.all([
+      this.bookmarksRepository.findByUserId(userId, limit, offset),
+      this.bookmarksRepository.countByUserId(userId),
+    ]);
+
+    return {
+      bookmarks: bookmarks.map((b) => this.mapToEntity(b)),
+      total,
+    };
+  }
+
+  /**
+   * Move bookmark to a collection
+   */
+  async moveToCollection(
+    userId: string,
+    blogId: string,
+    dto: MoveBookmarkDto,
+  ): Promise<Bookmark> {
+    const bookmark = await this.bookmarksRepository.findUnique(userId, blogId);
+
+    if (!bookmark) {
+      throw new NotFoundException('Bookmark not found');
     }
 
-    /**
-     * Remove a bookmark
-     */
-    async removeBookmark(userId: string, blogId: string): Promise<{ deleted: boolean }> {
-        const deletedCount = await this.knex('bookmarks')
-            .where({ user_id: userId, blog_id: blogId })
-            .del();
+    const updated = await this.bookmarksRepository.update(userId, blogId, {
+      collection_name: dto.collection_name,
+      collection_id: dto.collection_id,
+    });
 
-        this.logger.log(`User ${userId} removed bookmark for blog ${blogId}`);
-        return { deleted: deletedCount > 0 };
-    }
+    return this.mapToEntity(updated);
+  }
 
-    /**
-     * Toggle bookmark
-     */
-    async toggleBookmark(userId: string, blogId: string, collectionName?: string): Promise<{ bookmarked: boolean }> {
-        const existing = await this.knex('bookmarks')
-            .where({ user_id: userId, blog_id: blogId })
-            .first();
+  /**
+   * Get bookmark count for a blog
+   */
+  async getBookmarkCount(blogId: string): Promise<number> {
+    return this.bookmarksRepository.countByBlogId(blogId);
+  }
 
-        if (existing) {
-            await this.removeBookmark(userId, blogId);
-            return { bookmarked: false };
-        } else {
-            await this.addBookmark(userId, { blog_id: blogId, collection_name: collectionName });
-            return { bookmarked: true };
-        }
-    }
+  /**
+   * Batch get bookmark counts
+   */
+  async getBatchBookmarkCounts(
+    blogIds: string[],
+  ): Promise<Record<string, number>> {
+    if (!blogIds.length) return {};
+    return this.bookmarksRepository.countByBlogIds(blogIds);
+  }
 
-    /**
-     * Check if user has bookmarked a blog
-     */
-    async hasBookmarked(userId: string, blogId: string): Promise<boolean> {
-        const bookmark = await this.knex('bookmarks')
-            .where({ user_id: userId, blog_id: blogId })
-            .first();
+  /**
+   * Batch check if user bookmarked blogs
+   */
+  async getBatchUserBookmarked(
+    userId: string,
+    blogIds: string[],
+  ): Promise<Record<string, boolean>> {
+    if (!userId || !blogIds.length) return {};
+    return this.bookmarksRepository.findUserBookmarksForBlogs(userId, blogIds);
+  }
 
-        return !!bookmark;
-    }
-
-    /**
-     * Get user's bookmarks
-     */
-    async getUserBookmarks(
-        userId: string,
-        collectionName?: string,
-        limit = 20,
-        offset = 0,
-    ): Promise<{ bookmarks: Bookmark[]; total: number }> {
-        const query = this.knex('bookmarks').where({ user_id: userId });
-
-        if (collectionName) {
-            query.andWhere({ collection_name: collectionName });
-        }
-
-        const [bookmarks, countResult] = await Promise.all([
-            query.clone().orderBy('created_at', 'desc').limit(limit).offset(offset),
-            query.clone().count('id as count').first(),
-        ]);
-
-        return {
-            bookmarks,
-            total: Number(countResult?.count || 0),
-        };
-    }
-
-    /**
-     * Get user's bookmark collections
-     */
-    async getUserCollections(userId: string): Promise<{ name: string; count: number }[]> {
-        const results = await this.knex('bookmarks')
-            .where({ user_id: userId })
-            .select('collection_name as name')
-            .count('id as count')
-            .groupBy('collection_name')
-            .orderBy('collection_name');
-
-        return results.map(r => ({
-            name: String(r.name),
-            count: Number(r.count),
-        }));
-    }
-
-    /**
-     * Move bookmark to different collection
-     */
-    async moveToCollection(userId: string, blogId: string, dto: MoveBookmarkDto): Promise<Bookmark> {
-        const bookmark = await this.knex('bookmarks')
-            .where({ user_id: userId, blog_id: blogId })
-            .first();
-
-        if (!bookmark) {
-            throw new NotFoundException('Bookmark not found');
-        }
-
-        const [updated] = await this.knex('bookmarks')
-            .where({ user_id: userId, blog_id: blogId })
-            .update({ collection_name: dto.collection_name })
-            .returning('*');
-
-        return updated;
-    }
-
-    /**
-     * Get bookmark count for a blog
-     */
-    async getBookmarkCount(blogId: string): Promise<number> {
-        const result = await this.knex('bookmarks')
-            .where({ blog_id: blogId })
-            .count('id as count')
-            .first();
-
-        return Number(result?.count || 0);
-    }
-
-    /**
-     * Get batch bookmark counts
-     */
-    async getBatchBookmarkCounts(blogIds: string[]): Promise<Record<string, number>> {
-        if (!blogIds.length) return {};
-
-        const results = await this.knex('bookmarks')
-            .select('blog_id')
-            .count('id as count')
-            .whereIn('blog_id', blogIds)
-            .groupBy('blog_id');
-
-        const counts: Record<string, number> = {};
-        for (const row of results) {
-            counts[row.blog_id] = Number(row.count);
-        }
-
-        for (const id of blogIds) {
-            if (!(id in counts)) {
-                counts[id] = 0;
-            }
-        }
-
-        return counts;
-    }
-
-    /**
-     * Check bookmark status for multiple blogs (batch)
-     */
-    async getBatchUserBookmarked(userId: string, blogIds: string[]): Promise<Record<string, boolean>> {
-        if (!userId || !blogIds.length) return {};
-
-        const results = await this.knex('bookmarks')
-            .select('blog_id')
-            .where('user_id', userId)
-            .whereIn('blog_id', blogIds);
-
-        const bookmarkedMap: Record<string, boolean> = {};
-        const bookmarkedIds = new Set(results.map(row => row.blog_id));
-
-        for (const id of blogIds) {
-            bookmarkedMap[id] = bookmarkedIds.has(id);
-        }
-
-        return bookmarkedMap;
-    }
+  private mapToEntity(data: PrismaBookmark): Bookmark {
+    return {
+      id: data.id,
+      user_id: data.user_id,
+      blog_id: data.blog_id,
+      collection_name: data.collection_name || undefined,
+      collection_id: data.collection_id || undefined,
+      created_at: data.created_at?.toISOString() || new Date().toISOString(),
+    };
+  }
 }
